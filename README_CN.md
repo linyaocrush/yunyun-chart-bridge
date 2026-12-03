@@ -62,7 +62,9 @@ Release 可执行文件位于 `target/release/yunyun-chart-bridge.exe`。可将�
 .\target\release\yunyun-chart-bridge.exe "C:\Maps\Example.osz"
 ```
 
-分发可执行文件时，请将 [locales](locales/) 目录放在同一位置。要添加语言，可在该目录内将 `locales/en.json` 复制为 `<语言标签>.json`，翻译各项内容，将 `language.name` 设为语言显示名称，然后重启应用。请保留 `{count}` 等占位符。缺失的译文会回退到英文。
+构建时会将所有 JSON 语言文件嵌入可执行文件，EXE 可以单独运行。要新增内置语言，请在仓库的 `locales` 目录中将 `en.json` 复制为 `<语言标签>.json`，翻译各项内容，设置 `language.name`，然后重新构建。[语言文件](locales/)
+
+也可在 EXE 同级的可选 `locales` 目录中放入 JSON 文件，重启后即可新增语言或覆盖译文。请保留 `{count}` 等占位符。缺失的译文会先使用该语言的内置文本，再回退到英文。
 
 默认测试套件会跳过真实 MP3 转码。将支持 `libvorbis` 的 FFmpeg 加入 `PATH` 后，可以单独运行转码测试。也可以将 `YUNYUN_TEST_FFMPEG` 设为 FFmpeg 可执行文件的完整路径。
 

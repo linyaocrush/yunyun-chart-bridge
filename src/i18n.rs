@@ -1,9 +1,20 @@
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
 use std::{collections::BTreeMap, fmt, fs, path::Path};
 
 struct Catalog {
     name: String,
     strings: BTreeMap<String, String>,
+}
+
+impl Catalog {
+    fn parse(source: &str) -> Result<Self> {
+        let mut strings: BTreeMap<String, String> = serde_json::from_str(source)?;
+        let name = strings
+            .remove("language.name")
+            .filter(|name| !name.trim().is_empty())
+            .context("Missing language.name")?;
+        Ok(Self { name, strings })
+    }
 }
 
 pub struct I18n {
@@ -12,50 +23,74 @@ pub struct I18n {
 }
 
 const FALLBACK: &str = "en";
+const EMBEDDED: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/locales.rs"));
 
 impl I18n {
-    pub fn load(directory: &Path) -> Result<Self> {
+    pub fn load(directory: Option<&Path>) -> Self {
         Self::load_for_language(directory, system_language().as_deref())
     }
 
-    fn load_for_language(directory: &Path, language: Option<&str>) -> Result<Self> {
-        let mut catalogs = BTreeMap::new();
-        for entry in fs::read_dir(directory)
-            .with_context(|| format!("Cannot open language directory {}", directory.display()))?
-        {
-            let path = entry?.path();
+    fn load_for_language(directory: Option<&Path>, language: Option<&str>) -> Self {
+        let mut catalogs: BTreeMap<String, Catalog> = EMBEDDED
+            .iter()
+            .map(|&(id, source)| {
+                (
+                    id.to_owned(),
+                    Catalog::parse(source).expect("embedded locale was validated at build time"),
+                )
+            })
+            .collect();
+        if let Some(directory) = directory {
+            Self::load_overrides(directory, &mut catalogs);
+        }
+        let current = language
+            .and_then(|language| match_language(&catalogs, language))
+            .unwrap_or(FALLBACK)
+            .to_owned();
+        Self { catalogs, current }
+    }
+
+    fn load_overrides(directory: &Path, catalogs: &mut BTreeMap<String, Catalog>) {
+        let entries = match fs::read_dir(directory) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => {
+                eprintln!("Cannot open {}: {error}", directory.display());
+                return;
+            }
+        };
+        let mut paths: Vec<_> = entries
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .collect();
+        paths.sort();
+        for path in paths {
             if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
                 continue;
             }
             let Some(id) = path.file_stem().and_then(|stem| stem.to_str()) else {
                 continue;
             };
-            let catalog = (|| -> Result<Catalog> {
-                let mut strings: BTreeMap<String, String> =
-                    serde_json::from_reader(fs::File::open(&path)?)?;
-                let name = strings
-                    .remove("language.name")
-                    .filter(|name| !name.trim().is_empty())
-                    .context("Missing language.name")?;
-                Ok(Catalog { name, strings })
-            })();
+            let catalog = fs::read_to_string(&path)
+                .map_err(anyhow::Error::from)
+                .and_then(|source| Catalog::parse(&source));
             match catalog {
-                Ok(catalog) => {
-                    catalogs.insert(id.to_owned(), catalog);
+                Ok(override_catalog) => {
+                    if let Some(existing) = catalogs
+                        .keys()
+                        .find(|key| key.eq_ignore_ascii_case(id))
+                        .cloned()
+                    {
+                        let catalog = catalogs.get_mut(&existing).unwrap();
+                        catalog.name = override_catalog.name;
+                        catalog.strings.extend(override_catalog.strings);
+                    } else {
+                        catalogs.insert(id.to_owned(), override_catalog);
+                    }
                 }
                 Err(error) => eprintln!("Cannot load {}: {error:#}", path.display()),
             }
         }
-        ensure!(
-            catalogs.contains_key(FALLBACK),
-            "English fallback catalog is missing or invalid in {}",
-            directory.display()
-        );
-        let current = language
-            .and_then(|language| match_language(&catalogs, language))
-            .unwrap_or(FALLBACK)
-            .to_owned();
-        Ok(Self { catalogs, current })
     }
 
     pub fn languages(&self) -> impl Iterator<Item = (&str, &str)> {
@@ -282,9 +317,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn switches_catalogs_and_renders_existing_errors() -> Result<()> {
-        let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("locales");
-        let mut i18n = I18n::load_for_language(&directory, Some("zh-CN"))?;
+    fn switches_embedded_catalogs_and_renders_existing_errors() {
+        let mut i18n = I18n::load_for_language(None, Some("zh-CN"));
         let english = &i18n.catalogs["en"].strings;
         let chinese = &i18n.catalogs["zh-CN"].strings;
         assert!(english.keys().eq(chinese.keys()));
@@ -316,29 +350,31 @@ mod tests {
             format!("Could not open {sample}\nNo osu!mania 4K charts were found.")
         );
         assert_ne!(chinese_error, i18n.error(&error));
-        Ok(())
     }
 
     #[test]
-    fn falls_back_to_english_for_a_partial_catalog() -> Result<()> {
+    fn external_catalogs_extend_embedded_translations() -> Result<()> {
         let directory = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR"))?;
         fs::write(
             directory.path().join("en.json"),
-            r#"{"language.name":"English","charts":"Charts"}"#,
+            r#"{"language.name":"English","charts":"Beatmaps"}"#,
         )?;
         fs::write(
             directory.path().join("sample.json"),
             r#"{"language.name":"Sample"}"#,
         )?;
-        let mut i18n = I18n::load_for_language(directory.path(), None)?;
-        i18n.select("sample".into());
-        assert_eq!(i18n.text("charts"), "Charts");
+        fs::write(directory.path().join("zh-CN.json"), "invalid JSON")?;
+        let mut i18n = I18n::load_for_language(Some(directory.path()), Some("sample"));
+        assert_eq!(i18n.current(), "sample");
+        assert_eq!(i18n.text("charts"), "Beatmaps");
+        assert_eq!(i18n.count("note_count", 2), "2 notes");
+        i18n.select("zh-CN".into());
+        assert_eq!(i18n.text("charts"), "谱面");
         Ok(())
     }
 
     #[test]
-    fn starts_in_the_system_language_or_english() -> Result<()> {
-        let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("locales");
+    fn starts_in_the_system_language_or_english() {
         for (system, expected) in [
             (Some("zh-CN"), "zh-CN"),
             (Some("zh-Hans-SG"), "zh-CN"),
@@ -348,11 +384,10 @@ mod tests {
             (None, "en"),
         ] {
             assert_eq!(
-                I18n::load_for_language(&directory, system)?.current(),
+                I18n::load_for_language(None, system).current(),
                 expected,
                 "{system:?}"
             );
         }
-        Ok(())
     }
 }

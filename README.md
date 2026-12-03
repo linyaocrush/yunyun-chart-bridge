@@ -62,7 +62,9 @@ The release executable is written to `target/release/yunyun-chart-bridge.exe`. Y
 .\target\release\yunyun-chart-bridge.exe "C:\Maps\Example.osz"
 ```
 
-When distributing the executable, place the [locales](locales/) directory beside it. To add a language, copy `locales/en.json` to `<language-tag>.json` in that directory, translate the values, set `language.name` to the language's display name, and restart the app. Keep placeholders such as `{count}` intact. Missing translations fall back to English.
+The build embeds every JSON language file in the executable, so the EXE can run on its own. To add a built-in language, copy `en.json` to `<language-tag>.json` in the repository's `locales` directory, translate the values, set `language.name`, and rebuild. [Language files](locales/)
+
+To add a language or override existing translations without rebuilding, put the JSON file in an optional `locales` directory beside the EXE and restart the app. Keep placeholders such as `{count}` intact. Missing entries use the built-in text for that language when available, then English.
 
 The default suite skips real MP3 transcoding. With FFmpeg and `libvorbis` available on `PATH`, run the transcoding test separately. You can also set `YUNYUN_TEST_FFMPEG` to the full executable path.
 

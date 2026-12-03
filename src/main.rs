@@ -10,19 +10,12 @@ const APP_NAME: &str = "YunYun Chart Bridge";
 fn main() -> eframe::Result {
     let input = std::env::args_os().nth(1).map(std::path::PathBuf::from);
     let workspace = converter::workspace();
-    let i18n = match i18n::I18n::load(&workspace.join("locales")) {
-        Ok(i18n) => i18n,
-        Err(error) => {
-            rfd::MessageDialog::new()
-                .set_level(rfd::MessageLevel::Error)
-                .set_title(APP_NAME)
-                .set_description(format!(
-                    "{error:#}\nRestore the locales directory and restart the app."
-                ))
-                .show();
-            std::process::exit(1);
-        }
-    };
+    let executable = std::env::current_exe().ok();
+    let locales = executable
+        .as_deref()
+        .and_then(std::path::Path::parent)
+        .map(|directory| directory.join("locales"));
+    let i18n = i18n::I18n::load(locales.as_deref());
     eframe::run_native(
         APP_NAME,
         eframe::NativeOptions {
