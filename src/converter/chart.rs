@@ -22,6 +22,7 @@ pub struct Chart {
     pub id: String,
     pub version: String,
     pub has_version: bool,
+    pub(super) version_is_song_title: bool,
     pub title: String,
     pub artist: String,
     pub(super) editor: String,
@@ -40,6 +41,14 @@ impl Chart {
 
     pub fn note_count(&self) -> usize {
         self.notes.len()
+    }
+
+    pub(super) fn song_title(&self) -> &str {
+        if self.version_is_song_title {
+            &self.version
+        } else {
+            &self.title
+        }
     }
 
     pub fn suggested_rating(&self) -> (u8, u8) {
@@ -201,6 +210,7 @@ pub(super) fn parse_chart(name: String, bytes: &[u8]) -> Result<Option<Chart>> {
         id,
         version: meta("Version").unwrap_or("未命名谱面").to_owned(),
         has_version: meta("Version").is_some(),
+        version_is_song_title: false,
         title: meta("Title")
             .or_else(|| meta("TitleUnicode"))
             .unwrap_or("Untitled")

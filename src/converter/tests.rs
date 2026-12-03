@@ -160,6 +160,67 @@ fn exports_standalone_and_nested_osz_with_matching_assets() -> Result<()> {
 }
 
 #[test]
+fn names_multi_song_pack_exports_after_each_song() -> Result<()> {
+    let scratch = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR"))?;
+    let root = scratch.path();
+    let osz = root.join("Girls Band Cry 4k Stream Songs Pack.osz");
+    let mut archive = ZipWriter::new(fs::File::create(&osz)?);
+    for (file, title, version, id, audio) in [
+        (
+            "first",
+            "Girls Band Cry 4k Stream Songs Pack",
+            "Bleeding Hearts",
+            "123",
+            "Audio.ogg",
+        ),
+        (
+            "second",
+            "Girls Band Cry 4k Stream Songs Pack",
+            "I'm Nobody",
+            "124",
+            "Other.ogg",
+        ),
+        ("third", "Ordinary Song", "Easy", "125", "Shared.ogg"),
+        ("fourth", "Ordinary Song", "Hard", "126", "./shared.OGG"),
+    ] {
+        let map = MAP
+            .replace("Title:测试", &format!("Title:{title}"))
+            .replace("Version:Happy End", &format!("Version:{version}"))
+            .replace("BeatmapID:123", &format!("BeatmapID:{id}"))
+            .replace("Audio.ogg", audio);
+        archive.start_file(format!("{file}.osu"), SimpleFileOptions::default())?;
+        archive.write_all(map.as_bytes())?;
+    }
+    for audio in ["Audio.ogg", "Other.ogg", "Shared.ogg"] {
+        archive.start_file(audio, SimpleFileOptions::default())?;
+        archive.write_all(b"OggS\0\x01vorbis")?;
+    }
+    archive.finish()?;
+
+    let mut project = Project::open(&osz)?;
+    for (version, folder_name, display_title) in [
+        ("Bleeding Hearts", "Bleeding Hearts", "Bleeding Hearts"),
+        ("I'm Nobody", "I'm Nobody", "I'm Nobody"),
+        ("Easy", "Ordinary Song", "Ordinary Song [Easy]"),
+        ("Hard", "Ordinary Song [Hard]", "Ordinary Song [Hard]"),
+    ] {
+        let index = project
+            .charts
+            .iter()
+            .position(|chart| chart.version == version)
+            .unwrap();
+        let folder = project.export(index, &options(root), root)?;
+        assert_eq!(folder.file_name().unwrap(), folder_name);
+        let manifest: Value = serde_json::from_reader(fs::File::open(folder.join("song.json"))?)?;
+        let filename = format!("{folder_name}.json");
+        assert_eq!(manifest["Title"], display_title);
+        assert_eq!(manifest["Levels"][0]["Path"], filename);
+        assert!(folder.join(filename).is_file());
+    }
+    Ok(())
+}
+
+#[test]
 fn keeps_exports_inside_the_workspace() -> Result<()> {
     let scratch = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR"))?;
     assert!(workspace_output(Path::new("../escape"), scratch.path()).is_err());

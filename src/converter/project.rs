@@ -33,6 +33,20 @@ fn archive_bytes(zip: &mut ZipArchive<fs::File>, index: usize) -> Result<Vec<u8>
     Ok(bytes)
 }
 
+fn archive_asset_name(chart: &str, asset: &str) -> String {
+    let folder = chart.rsplit_once('/').map_or("", |(parent, _)| parent);
+    let asset = asset
+        .split(['/', '\\'])
+        .filter(|part| !part.is_empty() && *part != ".")
+        .collect::<Vec<_>>()
+        .join("/");
+    if folder.is_empty() {
+        asset.to_lowercase()
+    } else {
+        format!("{folder}/{asset}").to_lowercase()
+    }
+}
+
 impl Project {
     pub fn open(path: &Path) -> Result<Self> {
         let path = path
@@ -63,6 +77,23 @@ impl Project {
                     if name.ends_with(".osu") {
                         add_chart(name.clone(), &archive_bytes(&mut zip, *index)?)?;
                     }
+                }
+                // Some packs put their shared title in Title and each song name in Version.
+                let mut audio_by_title = BTreeMap::new();
+                for chart in &charts {
+                    let asset = archive_asset_name(&chart.name, &chart.audio);
+                    if let Some(&index) = members.get(&asset) {
+                        let (first, multiple) = audio_by_title
+                            .entry(chart.title.clone())
+                            .or_insert((index, false));
+                        *multiple |= *first != index;
+                    }
+                }
+                for chart in &mut charts {
+                    chart.version_is_song_title = chart.has_version
+                        && audio_by_title
+                            .get(&chart.title)
+                            .is_some_and(|&(_, multiple)| multiple);
                 }
                 Source::Archive {
                     zip: Box::new(zip),
@@ -113,23 +144,10 @@ impl Source {
             Message::new("error.invalid_asset").arg("asset", asset)
         );
         match self {
-            Source::Archive { zip, members } => {
-                let folder = chart.rsplit_once('/').map_or("", |(parent, _)| parent);
-                let asset = asset
-                    .split('/')
-                    .filter(|part| !part.is_empty() && *part != ".")
-                    .collect::<Vec<_>>()
-                    .join("/");
-                let name = if folder.is_empty() {
-                    asset
-                } else {
-                    format!("{folder}/{asset}")
-                };
-                members
-                    .get(&name.to_lowercase())
-                    .map(|index| archive_bytes(zip, *index))
-                    .transpose()
-            }
+            Source::Archive { zip, members } => members
+                .get(&archive_asset_name(chart, &asset))
+                .map(|index| archive_bytes(zip, *index))
+                .transpose(),
             Source::Directory(parent) => {
                 let file = match parent.join(relative).canonicalize() {
                     Ok(file) => file,

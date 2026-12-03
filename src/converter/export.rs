@@ -237,15 +237,15 @@ pub(super) fn folder_component(name: &str) -> String {
 }
 
 pub(super) fn song_destination(output: &Path, chart: &Chart) -> Result<PathBuf> {
-    let title = folder_component(&chart.title);
-    let version = folder_component(&chart.version);
+    let title = folder_component(chart.song_title());
     let candidates = [
-        output.join(&title),
-        output.join(format!("{title} [{version}]")),
-        output.join(format!("{title} [{}]", chart.id)),
+        Some(output.join(&title)),
+        (!chart.version_is_song_title)
+            .then(|| output.join(format!("{title} [{}]", folder_component(&chart.version)))),
+        Some(output.join(format!("{title} [{}]", chart.id))),
     ];
     let mut available = None;
-    for path in candidates {
+    for path in candidates.into_iter().flatten() {
         match path.symlink_metadata() {
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
                 available.get_or_insert(path);
@@ -317,8 +317,13 @@ pub(super) fn write_song(
         }
     }
     let level_name = level_filename(&destination)?;
+    let title = if chart.version_is_song_title {
+        chart.song_title().to_owned()
+    } else {
+        format!("{} [{}]", chart.title, chart.version)
+    };
     let song = json!({
-        "ID": chart.id, "Audio": "music.ogg", "Title": format!("{} [{}]", chart.title, chart.version),
+        "ID": chart.id, "Audio": "music.ogg", "Title": title,
         "Artist": chart.artist, "ListArtist": chart.artist, "Lyricist": "Unknown", "Composer": "Unknown",
         "Arranger": "Unknown", "Icon": icon,
         "Levels": [{"Editor": chart.editor, "Difficulty": difficulty, "Path": level_name}]
