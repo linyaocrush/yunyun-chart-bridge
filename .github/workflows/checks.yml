@@ -34,8 +34,9 @@ jobs:
         run: cargo clippy --locked --release --all-targets -- -D warnings
       - name: Run default tests
         run: cargo test --locked --release
+      - name: Prepare FFmpeg for integration tests
+        shell: pwsh
+        run: .\.github\scripts\setup-ffmpeg.ps1
       - name: Test real FFmpeg transcoding and Ogg decoding
         shell: pwsh
-        run: |
-          $env:YUNYUN_TEST_FFMPEG = (Get-Command ffmpeg -ErrorAction Stop).Source
-          cargo test --locked --release converts_mp3_with_external_ffmpeg -- --ignored
+        run: cargo test --locked --release converts_mp3_with_external_ffmpeg -- --ignored

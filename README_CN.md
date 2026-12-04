@@ -95,7 +95,7 @@ cargo test --locked --release converts_mp3_with_external_ffmpeg -- --ignored
 
 默认测试使用仓库内合成的真实 Ogg 和 JPEG 样例，不需要 FFmpeg。专项测试还会验证 MP3 转码、共享音频复用以及导出 Ogg 的解码。[测试样例说明](tests/fixtures/README.md)
 
-GitHub Actions 的 Windows 检查会执行格式检查、Clippy、默认测试和专项转码测试；转码测试使用运行器 `PATH` 中的外部 FFmpeg，不会将它打包进应用。
+GitHub Actions 的 Windows 检查会执行格式检查、Clippy、默认测试和专项转码测试。CI 会下载固定版本的外部 FFmpeg 到工作区的 `.ci-tools`，校验 SHA-256 并确认 `libvorbis` 编码器可用，再通过 `YUNYUN_TEST_FFMPEG` 指定其完整路径，不依赖运行器预装 FFmpeg，也不会将它打包进应用。[CI 准备脚本](.github/scripts/setup-ffmpeg.ps1)
 
 ## 项目结构
 

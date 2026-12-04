@@ -1,4 +1,5 @@
 /.cargo-home/
+/.ci-tools/
 /target/
 /output/
 AGENTS.md

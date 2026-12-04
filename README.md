@@ -95,7 +95,7 @@ cargo test --locked --release converts_mp3_with_external_ffmpeg -- --ignored
 
 The default tests use checked-in synthetic, valid Ogg and JPEG fixtures without requiring FFmpeg. The integration test also checks MP3 transcoding, shared-audio reuse, and decoding of exported Ogg files. [Fixture notes](tests/fixtures/README.md)
 
-The Windows GitHub Actions workflow runs formatting, Clippy, default tests, and the transcoding integration test. It uses external FFmpeg from the runner's `PATH` and does not bundle FFmpeg with the application.
+The Windows GitHub Actions workflow runs formatting, Clippy, default tests, and the transcoding integration test. CI downloads a pinned external FFmpeg release into `.ci-tools` inside the workspace, verifies its SHA-256 and `libvorbis` encoder, and sets its full path through `YUNYUN_TEST_FFMPEG`. It does not depend on a preinstalled FFmpeg or bundle FFmpeg with the application. [CI setup script](.github/scripts/setup-ffmpeg.ps1)
 
 ## Project structure
 
