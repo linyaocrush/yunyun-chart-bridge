@@ -68,6 +68,13 @@ fn field<'a>(fields: &[&'a str], index: usize) -> Result<&'a str> {
     fields.get(index).copied().message("error.missing_field")
 }
 
+fn line_preview(line: &str) -> String {
+    match line.char_indices().nth(256) {
+        Some((end, _)) => format!("{}…", &line[..end]),
+        None => line.to_owned(),
+    }
+}
+
 pub(super) fn parse_chart(name: String, bytes: &[u8]) -> Result<Option<Chart>> {
     let text = std::str::from_utf8(bytes)?.trim_start_matches('\u{feff}');
     let mut sections: HashMap<&str, Vec<&str>> = HashMap::new();
@@ -143,7 +150,7 @@ pub(super) fn parse_chart(name: String, bytes: &[u8]) -> Result<Option<Chart>> {
                 && (60_000.0 / beat_ms).is_finite()
                 && beat_ms.is_finite()
                 && meter > 0,
-            Message::new("error.invalid_tempo").arg("line", line)
+            Message::new("error.invalid_tempo").arg("line", line_preview(line))
         );
         timing.push(TimingPoint { ms, beat_ms, meter });
     }
@@ -173,7 +180,7 @@ pub(super) fn parse_chart(name: String, bytes: &[u8]) -> Result<Option<Chart>> {
             );
             ensure!(
                 end > ms,
-                Message::new("error.invalid_hold").arg("line", line)
+                Message::new("error.invalid_hold").arg("line", line_preview(line))
             );
             Some(end)
         } else {

@@ -1,0 +1,41 @@
+name: Rust checks
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_HOME: ${{ github.workspace }}/.cargo-home
+  CARGO_TARGET_DIR: ${{ github.workspace }}/target
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: actions/cache@v4
+        with:
+          path: |
+            .cargo-home/registry
+            .cargo-home/git
+            target
+          key: ${{ runner.os }}-rust-${{ hashFiles('Cargo.lock', 'Cargo.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-rust-
+      - name: Check formatting
+        run: cargo fmt --check
+      - name: Check Clippy
+        run: cargo clippy --locked --release --all-targets -- -D warnings
+      - name: Run default tests
+        run: cargo test --locked --release
+      - name: Test real FFmpeg transcoding and Ogg decoding
+        shell: pwsh
+        run: |
+          $env:YUNYUN_TEST_FFMPEG = (Get-Command ffmpeg -ErrorAction Stop).Source
+          cargo test --locked --release converts_mp3_with_external_ffmpeg -- --ignored

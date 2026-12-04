@@ -39,6 +39,7 @@ pub struct SourceSummary {
     pub title: String,
     pub artist: String,
     pub charts: Vec<ChartSummary>,
+    pub warnings: Vec<anyhow::Error>,
 }
 
 struct ImportedProject {
@@ -48,7 +49,7 @@ struct ImportedProject {
 }
 
 impl ImportedProject {
-    fn new(project: Project) -> Self {
+    fn new(mut project: Project) -> Self {
         let first = &project.charts[0];
         let default_index = project
             .charts
@@ -74,6 +75,7 @@ impl ImportedProject {
                     selected: index == default_index,
                 })
                 .collect(),
+            warnings: std::mem::take(&mut project.warnings),
         };
         Self {
             project: Some(project),
@@ -256,7 +258,11 @@ impl ViewModel {
 
     pub fn set_offset_ms(&mut self, offset_ms: f64) {
         if !self.is_busy() {
-            self.options.offset_ms = offset_ms;
+            if offset_ms.is_finite() {
+                self.options.offset_ms = offset_ms;
+            } else {
+                self.message = Some(Message::new("error.invalid_offset").into());
+            }
         }
     }
 
@@ -367,6 +373,7 @@ impl ViewModel {
                 }
                 wake();
             }
+            project.clear_export_cache();
             let _ = sender.send(ExportEvent::Finished(project));
             wake();
         });

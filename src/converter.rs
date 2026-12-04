@@ -1,6 +1,9 @@
+mod audio;
 mod chart;
 mod export;
 mod project;
+mod resource;
+mod schema;
 #[cfg(test)]
 mod tests;
 

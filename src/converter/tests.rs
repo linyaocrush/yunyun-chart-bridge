@@ -14,6 +14,9 @@ use std::{
 };
 use zip::{ZipWriter, write::SimpleFileOptions};
 
+mod safety;
+mod timing;
+
 const MAP: &str = "osu file format v14\r\r\n[General]\nMode:3\nAudioFilename: Audio.ogg\n\
     [Metadata]\nTitle:测试\nVersion:Happy End\nBeatmapID:123\n\
     [Difficulty]\nCircleSize:4\n[Events]\n0,0,\"cover,small.jpg\",0,0\n\
@@ -21,6 +24,9 @@ const MAP: &str = "osu file format v14\r\r\n[General]\nMode:3\nAudioFilename: Au
     1100,300,3,1,0,100,1,0\n1700,400,4,1,0,100,1,0\n\
     [HitObjects]\n64,192,50,5,0\n448,192,50,1,0\n192,192,850,128,0,1400:0:0:0:0:\n\
     320,192,1700,1,0\n";
+
+const VORBIS: &[u8] = include_bytes!("../../tests/fixtures/silence.ogg");
+const COVER: &[u8] = include_bytes!("../../tests/fixtures/cover.jpg");
 
 fn options(root: &Path) -> Options {
     Options {
@@ -63,7 +69,7 @@ fn names_song_folders_after_title_and_disambiguates_collisions() -> Result<()> {
 #[test]
 fn chart_retains_chords_and_hold_across_tempo_change() -> Result<()> {
     let chart = parse_chart("test.osu".into(), MAP.as_bytes())?.unwrap();
-    let level = make_level(&chart, &options(Path::new("")))?;
+    let level = serde_json::to_value(make_level(&chart, &options(Path::new("")))?)?;
     assert_eq!(level["ScoreOffset"], json!(-0.38));
     assert_eq!(
         level["BpmChangeEvents"],
@@ -110,18 +116,16 @@ fn calculates_mania_stars_and_maps_them_to_display_limits() -> Result<()> {
 fn exports_standalone_and_nested_osz_with_matching_assets() -> Result<()> {
     let scratch = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR"))?;
     let root = scratch.path();
-    let vorbis_header = b"OggS\0\x01vorbis";
-    let cover = b"cover bytes";
     let input = root.join("4K.osu");
     fs::write(&input, MAP)?;
-    fs::write(root.join("Audio.ogg"), vorbis_header)?;
-    fs::write(root.join("cover,small.jpg"), cover)?;
+    fs::write(root.join("Audio.ogg"), VORBIS)?;
+    fs::write(root.join("cover,small.jpg"), COVER)?;
     let osz = root.join("谱包.osz");
     let mut archive = ZipWriter::new(fs::File::create(&osz)?);
     for (name, bytes) in [
         ("Nested/4K.osu", MAP.as_bytes()),
-        ("Nested/audio.OGG", vorbis_header),
-        ("Nested/Cover,small.JPG", cover),
+        ("Nested/audio.OGG", VORBIS),
+        ("Nested/Cover,small.JPG", COVER),
     ] {
         archive.start_file(
             name,
@@ -140,10 +144,17 @@ fn exports_standalone_and_nested_osz_with_matching_assets() -> Result<()> {
         assert_eq!(config["Levels"][0]["Path"], "测试.json");
         let level: Value = serde_json::from_reader(fs::File::open(folder.join("测试.json"))?)?;
         assert_eq!(config["ID"], level["MusicInfoName"]);
+        assert_eq!(
+            Path::new(config["Audio"].as_str().unwrap())
+                .file_stem()
+                .unwrap()
+                .to_str(),
+            level["MusicPath"].as_str()
+        );
         assert_eq!(config["Levels"][0]["Difficulty"], 11);
         assert_eq!(level["Level"], 5);
-        assert_eq!(fs::read(folder.join("music.ogg"))?, vorbis_header);
-        assert_eq!(fs::read(folder.join("cover.jpg"))?, cover);
+        assert_eq!(fs::read(folder.join("music.ogg"))?, VORBIS);
+        assert_eq!(fs::read(folder.join("cover.jpg"))?, COVER);
         assert!(project.export(0, &options, root).is_err());
 
         options.output = root.join(format!("auto-{index}"));
@@ -193,7 +204,7 @@ fn names_multi_song_pack_exports_after_each_song() -> Result<()> {
     }
     for audio in ["Audio.ogg", "Other.ogg", "Shared.ogg"] {
         archive.start_file(audio, SimpleFileOptions::default())?;
-        archive.write_all(b"OggS\0\x01vorbis")?;
+        archive.write_all(VORBIS)?;
     }
     archive.finish()?;
 
@@ -230,6 +241,73 @@ fn keeps_exports_inside_the_workspace() -> Result<()> {
 }
 
 #[test]
+fn imports_valid_charts_without_hiding_broken_chart_errors() -> Result<()> {
+    let scratch = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR"))?;
+    let input = scratch.path().join("mixed.osz");
+    let mut archive = ZipWriter::new(fs::File::create(&input)?);
+    for (name, bytes) in [
+        ("good.osu", MAP.as_bytes()),
+        ("broken.osu", &b"\xff\xfe"[..]),
+        ("standard.osu", MAP.replace("Mode:3", "Mode:0").as_bytes()),
+    ] {
+        archive.start_file(name, SimpleFileOptions::default())?;
+        archive.write_all(bytes)?;
+    }
+    archive.finish()?;
+    let project = Project::open(&input)?;
+    assert_eq!(project.charts.len(), 1);
+    assert_eq!(project.warnings.len(), 1);
+    assert!(format!("{:#}", project.warnings[0]).contains("error.read_chart"));
+
+    let input = scratch.path().join("broken.osz");
+    let mut archive = ZipWriter::new(fs::File::create(&input)?);
+    archive.start_file("broken.osu", SimpleFileOptions::default())?;
+    archive.write_all(b"\xff\xfe")?;
+    archive.finish()?;
+    let error = Project::open(&input)
+        .err()
+        .context("expected an import error")?;
+    assert!(format!("{error:#}").contains("error.no_charts"));
+    assert!(format!("{error:#}").contains("error.read_chart"));
+    Ok(())
+}
+
+#[test]
+fn does_not_mistake_speed_variants_for_a_multi_song_pack() -> Result<()> {
+    let scratch = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR"))?;
+    for versions in [
+        ["1.0x", "1.2x"],
+        ["Hard (1.0X)", "Hard (1.2x)"],
+        ["Normal", "Hard [DT]"],
+        ["1.0×", "1.2×"],
+        ["Normal", "Hard+DT"],
+    ] {
+        let input = scratch.path().join("rates.osz");
+        let mut archive = ZipWriter::new(fs::File::create(&input)?);
+        for (index, version) in versions.iter().enumerate() {
+            let audio = format!("audio-{index}.ogg");
+            let map = MAP
+                .replace("Happy End", version)
+                .replace("Audio.ogg", &audio);
+            archive.start_file(format!("{index}.osu"), SimpleFileOptions::default())?;
+            archive.write_all(map.as_bytes())?;
+            archive.start_file(audio, SimpleFileOptions::default())?;
+            archive.write_all(VORBIS)?;
+        }
+        archive.finish()?;
+        let project = Project::open(&input)?;
+        assert_eq!(project.charts.len(), 2);
+        assert!(
+            project
+                .charts
+                .iter()
+                .all(|chart| chart.song_title() == "测试")
+        );
+    }
+    Ok(())
+}
+
+#[test]
 #[ignore = "requires an external FFmpeg with libvorbis; set YUNYUN_TEST_FFMPEG or use PATH"]
 fn converts_mp3_with_external_ffmpeg() -> Result<()> {
     let scratch = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR"))?;
@@ -262,6 +340,42 @@ fn converts_mp3_with_external_ffmpeg() -> Result<()> {
     let mut options = options(scratch.path());
     options.ffmpeg = Some(ffmpeg.clone());
     let package = project.export(0, &options, scratch.path())?;
+    let cache_paths = || -> Result<Vec<PathBuf>> {
+        Ok(fs::read_dir(&options.output)?
+            .map(|entry| entry.map(|entry| entry.path()))
+            .collect::<std::io::Result<Vec<_>>>()?
+            .into_iter()
+            .filter(|path| {
+                path.file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .starts_with(".audio-cache-")
+            })
+            .collect())
+    };
+    let first_cache = cache_paths()?;
+    assert_eq!(first_cache.len(), 1);
+    project.charts.push(
+        parse_chart(
+            String::new(),
+            MAP.replace("Audio.ogg", "source.mp3")
+                .replace("BeatmapID:123", "BeatmapID:124")
+                .as_bytes(),
+        )?
+        .unwrap(),
+    );
+    let second = project.export(1, &options, scratch.path())?;
+    assert_eq!(
+        cache_paths()?,
+        first_cache,
+        "shared MP3 audio should only be transcoded once"
+    );
+    assert_eq!(
+        fs::read(package.join("music.ogg"))?,
+        fs::read(second.join("music.ogg"))?
+    );
+    project.clear_export_cache();
+    assert!(cache_paths()?.is_empty());
     let output = Command::new(ffmpeg)
         .current_dir(package)
         .args([
@@ -280,6 +394,24 @@ fn converts_mp3_with_external_ffmpeg() -> Result<()> {
         output.status.success(),
         "{}",
         String::from_utf8_lossy(&output.stderr)
+    );
+    let copied_input = scratch.path().join("copy.osu");
+    fs::write(&copied_input, MAP)?;
+    fs::write(scratch.path().join("Audio.ogg"), VORBIS)?;
+    let mut copied_project = Project::open(&copied_input)?;
+    let mut copied_options = options.clone();
+    copied_options.output = scratch.path().join("copied");
+    copied_options.ffmpeg = Some(scratch.path().join("not-needed.exe"));
+    let copied = copied_project.export(0, &copied_options, scratch.path())?;
+    let decoded = Command::new(options.ffmpeg.unwrap())
+        .args(["-nostdin", "-v", "error", "-xerror", "-i"])
+        .arg(copied.join("music.ogg"))
+        .args(["-f", "null", "-"])
+        .output()?;
+    ensure!(
+        decoded.status.success(),
+        "{}",
+        String::from_utf8_lossy(&decoded.stderr)
     );
     Ok(())
 }

@@ -31,6 +31,25 @@
 >
 > Ogg Vorbis audio is copied directly. MP3 and other audio that needs conversion require FFmpeg with `libvorbis` support. Add FFmpeg to `PATH` or select `ffmpeg.exe` in the export settings. [Download FFmpeg](https://ffmpeg.org/download.html)
 
+### Conversion safeguards and limits
+
+- Unreadable charts in a pack are reported individually; the remaining valid 4K charts can still be exported. Invalid archive structure or ambiguous duplicate asset paths reject the entire pack.
+- Multi-song packs still use `Version` as the song title automatically. Obvious rate variants such as `1.2x`, `1.2×`, or `DT` do not trigger that rule. This is a heuristic, not a guarantee for every naming convention.
+- Asset paths and sizes are checked before transcoding. Shared audio is reused within an export batch, with an on-disk cache of at most 8 entries and 512 MiB, cleared when the batch finishes. Cache and package staging directories stay under the workspace output directory.
+- Each FFmpeg conversion has a 10-minute timeout; timed-out processes are terminated and reaped. Only the last 64 KiB of diagnostic output is retained. Failed packages are cleaned up.
+- Existing song packages and user folders are never overwritten. To export again with different settings, select another output directory inside the workspace, or back up and move the previous package yourself.
+
+The following limits protect against abnormal packs exhausting memory or disk space:
+
+| Resource | Limit |
+| --- | --- |
+| Archive entries / charts | 10,000 / 1,024 |
+| Total declared uncompressed archive size | 4 GiB |
+| Individual `.osu` / combined parseable charts | 16 MiB / 128 MiB |
+| Individual source or converted audio / cover | 512 MiB / 32 MiB |
+
+Reads also enforce actual byte limits, rather than relying only on filesystem or ZIP metadata. An oversized individual chart is skipped; exceeding a pack-wide limit rejects the pack.
+
 ## Exported files
 
 Exports go to `output` in the workspace by default. You can choose another directory inside the workspace. The workspace normally follows the executable's location. When running the build under `target/release`, the workspace is the repository root.
@@ -74,6 +93,10 @@ $env:CARGO_TARGET_DIR = Join-Path $PWD 'target'
 cargo test --locked --release converts_mp3_with_external_ffmpeg -- --ignored
 ```
 
+The default tests use checked-in synthetic, valid Ogg and JPEG fixtures without requiring FFmpeg. The integration test also checks MP3 transcoding, shared-audio reuse, and decoding of exported Ogg files. [Fixture notes](tests/fixtures/README.md)
+
+The Windows GitHub Actions workflow runs formatting, Clippy, default tests, and the transcoding integration test. It uses external FFmpeg from the runner's `PATH` and does not bundle FFmpeg with the application.
+
 ## Project structure
 
 | Layer | Responsibility |
@@ -81,6 +104,8 @@ cargo test --locked --release converts_mp3_with_external_ffmpeg -- --ignored
 | View | egui layout, dialogs, and user input. [Source](src/ui.rs) |
 | ViewModel | Chart selection, export settings, and background job state. [Source](src/view_model.rs) |
 | Model | Beatmap parsing, asset lookup, and YunYun package export. [Source](src/converter/) |
+
+Within the converter, `audio.rs` manages FFmpeg and the batch audio cache, `resource.rs` centralizes resource limits, and `schema.rs` defines typed export JSON structures.
 
 ## License
 

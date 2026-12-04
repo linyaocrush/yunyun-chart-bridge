@@ -30,7 +30,7 @@ fn write_archive(path: &Path) -> Result<()> {
         )?;
     }
     archive.start_file("audio.ogg", SimpleFileOptions::default())?;
-    archive.write_all(b"OggS\0\x01vorbis")?;
+    archive.write_all(include_bytes!("../../tests/fixtures/silence.ogg"))?;
     archive.finish()?;
     Ok(())
 }
@@ -87,6 +87,15 @@ fn restores_selection_after_export_and_failed_import() -> Result<()> {
         .as_ref()
         .expect("second export should succeed");
     assert!(folder.join("song.json").is_file());
+    assert!(
+        std::fs::read_dir(&view_model.options().output)?.all(|entry| {
+            !entry
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with('.')
+        })
+    );
 
     view_model.open(workspace.path().join("missing.osu"));
     finish_job(&mut view_model, &updates)?;
@@ -94,5 +103,39 @@ fn restores_selection_after_export_and_failed_import() -> Result<()> {
     assert!(view_model.progress().is_none());
     assert_eq!(view_model.selected_count(), 2);
     assert!(view_model.can_export());
+    Ok(())
+}
+
+#[test]
+fn keeps_import_warnings_and_rejects_non_finite_offsets() -> Result<()> {
+    let workspace = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR"))?;
+    let input = workspace.path().join("test.osz");
+    write_archive(&input)?;
+    let mut archive = ZipWriter::new_append(
+        std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&input)?,
+    )?;
+    archive.start_file("broken.osu", SimpleFileOptions::default())?;
+    archive.write_all(b"\xff\xfe")?;
+    archive.finish()?;
+    let (wake, updates) = mpsc::channel();
+    let mut view_model = ViewModel::new(workspace.path().to_owned(), move || {
+        let _ = wake.send(());
+    });
+    view_model.open(input);
+    finish_job(&mut view_model, &updates)?;
+    assert_eq!(view_model.source().unwrap().warnings.len(), 1);
+    view_model.set_offset_ms(15.0);
+    for offset in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        view_model.set_offset_ms(offset);
+        assert_eq!(view_model.options().offset_ms, 15.0);
+        assert!(view_model.message().is_some());
+    }
+    view_model.export();
+    finish_job(&mut view_model, &updates)?;
+    assert_eq!(view_model.progress().unwrap().saved(), 1);
+    assert_eq!(view_model.source().unwrap().warnings.len(), 1);
     Ok(())
 }

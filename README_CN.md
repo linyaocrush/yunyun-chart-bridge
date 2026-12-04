@@ -31,6 +31,25 @@
 >
 > Ogg Vorbis 音频会直接复制。MP3 和其他需要转码的音频需要支持 `libvorbis` 的 FFmpeg。可将 FFmpeg 加入 `PATH`，或在导出设置中选择 `ffmpeg.exe`。[下载 FFmpeg](https://ffmpeg.org/download.html)
 
+### 转换保护与限制
+
+- 谱包中无法读取的谱面会单独显示错误，其余有效的 4K 谱面仍可导出。压缩包结构错误或存在无法区分的重复资源路径时，会拒绝导入整个谱包。
+- 多歌曲合集仍会自动使用 `Version` 作为歌曲标题；带有 `1.2x`、`1.2×`、`DT` 等明显变速标记的版本不会触发该判断。该判断是启发式的，不能保证识别所有命名习惯。
+- 转码前会检查资源路径和大小。同一批导出共享音频处理结果，磁盘缓存最多保存 8 项、共 512 MiB；完成后清理。缓存和打包临时目录都位于工作区内的输出目录。
+- 单次 FFmpeg 转码最多运行 10 分钟，超时会终止并回收进程。仅保留最近 64 KiB 的错误日志，失败时清理未完成的包。
+- 已有歌曲包和用户目录不会被覆盖。调整设置后需要重新导出时，请选择另一个工作区内的输出目录，或自行备份并移走原歌曲包。
+
+为避免异常谱包耗尽内存或磁盘，当前限制如下：
+
+| 项目 | 上限 |
+| --- | --- |
+| 压缩包条目数 / 谱面数 | 10,000 / 1,024 |
+| 压缩包声明的解压总大小 | 4 GiB |
+| 单张 `.osu` / 可解析谱面累计大小 | 16 MiB / 128 MiB |
+| 单个源音频或转换后的音频 / 封面 | 512 MiB / 32 MiB |
+
+资源读取还会执行实际字节数限制，不仅检查文件或 ZIP 元数据。超大的单张谱面会被跳过；超过谱包总量限制则拒绝导入。
+
 ## 导出文件
 
 导出内容默认保存到工作区的 `output` 目录，也可选择工作区内的其他目录。工作区通常是可执行文件所在的目录。从 `target/release` 运行构建产物时，工作区为仓库根目录。
@@ -74,6 +93,10 @@ $env:CARGO_TARGET_DIR = Join-Path $PWD 'target'
 cargo test --locked --release converts_mp3_with_external_ffmpeg -- --ignored
 ```
 
+默认测试使用仓库内合成的真实 Ogg 和 JPEG 样例，不需要 FFmpeg。专项测试还会验证 MP3 转码、共享音频复用以及导出 Ogg 的解码。[测试样例说明](tests/fixtures/README.md)
+
+GitHub Actions 的 Windows 检查会执行格式检查、Clippy、默认测试和专项转码测试；转码测试使用运行器 `PATH` 中的外部 FFmpeg，不会将它打包进应用。
+
 ## 项目结构
 
 | 层 | 职责 |
@@ -81,6 +104,8 @@ cargo test --locked --release converts_mp3_with_external_ffmpeg -- --ignored
 | View（视图） | egui 布局、对话框和用户输入。[源码](src/ui.rs) |
 | ViewModel（视图模型） | 谱面选择、导出设置和后台任务状态。[源码](src/view_model.rs) |
 | Model（模型） | 谱面解析、资源查找和 YunYun 打包导出。[源码](src/converter/) |
+
+转换器中的 `audio.rs` 管理 FFmpeg 和批次音频缓存，`resource.rs` 统一资源上限，`schema.rs` 定义导出 JSON 的强类型结构。
 
 ## 许可证
 

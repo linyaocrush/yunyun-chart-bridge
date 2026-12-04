@@ -84,6 +84,18 @@ impl App {
                     .truncate(),
                 )
                 .on_hover_text(display_path(&source.path));
+                if !source.warnings.is_empty() {
+                    ui.label(
+                        RichText::new(self.i18n.count("skipped_charts", source.warnings.len()))
+                            .color(ERROR),
+                    );
+                    for warning in &source.warnings {
+                        ui.add(
+                            egui::Label::new(RichText::new(self.i18n.error(warning)).color(ERROR))
+                                .wrap(),
+                        );
+                    }
+                }
                 let count = source.charts.len();
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
@@ -114,7 +126,10 @@ impl App {
                         let mut changes = Vec::new();
                         if let Some(source) = self.view_model.source() {
                             for (index, chart) in source.charts.iter().enumerate() {
-                                if let Some(selected) = chart_row(ui, chart, &self.i18n) {
+                                if let Some(selected) = ui
+                                    .push_id(index, |ui| chart_row(ui, chart, &self.i18n))
+                                    .inner
+                                {
                                     changes.push((index, selected));
                                 }
                             }
